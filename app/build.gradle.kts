@@ -37,6 +37,10 @@ val verifyKataGo = tasks.register("verifyKataGo") {
         check(hash(model)=="f57fddf4672364d385d6ab177364ab819810d1123e229cb2649c4f337a2160b1") {"KataGo model checksum mismatch"}
         check(hash(lib)=="4b3be7761136c6f753e8175f304885b6d5b819296830582972dce35d56ef4dc6") {"KataGo CPU binary checksum mismatch"}
         check(!file("src/main/assets/dcnn.js").exists()) {"Remove the old dcnn.js via prepare-model.ps1"}
+        val lion=file("src/main/assets/katago/lionffen.bin.gz.asset")
+        val lionSha=file("src/main/assets/katago/lionffen.sha256")
+        check(lion.isFile && lionSha.isFile) {"Run prepare-model.ps1 to bundle Lionffen."}
+        check(hash(lion)==lionSha.readText().trim()) {"Lionffen checksum mismatch"}
         val gpu=file("src/main/jniLibs/arm64-v8a/libkatago_opencl.so")
         if(gpu.isFile)check(hash(gpu)==rootProject.file(".personal-engine/opencl.sha256").readText().trim()) {"GPU binary checksum mismatch"}
     }

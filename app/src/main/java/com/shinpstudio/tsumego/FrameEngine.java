@@ -35,14 +35,15 @@ final class FrameEngine {
         if(closed||busy){cb.done(null,closed?"エンジン終了済み":"前の解析が終了してから押してください");return;}
         busy=true;
         int mode=settings.goal(),threads=settings.threads();
+        boolean compact=settings.compact(),early=settings.early();
         worker.execute(()->{
             Result result=null;String error=null;
             try{
-                TsumegoFrame f=TsumegoFrame.build(b,n,turn,mode);
+                TsumegoFrame f=TsumegoFrame.build(b,n,turn,mode,compact);
                 start(threads);
                 String id="frame-"+(++seq);
                 JSONObject query=new JSONObject().put("id",id).put("boardXSize",n).put("boardYSize",n)
-                    .put("rules","chinese").put("komi",f.komi).put("initialPlayer",turn==1?"B":"W")
+                    .put("rules","chinese").put("whiteHandicapBonus","0").put("komi",f.komi).put("initialPlayer",turn==1?"B":"W")
                     .put("moves",new JSONArray()).put("analyzeTurns",new JSONArray().put(0))
                     .put("maxVisits",50000).put("overrideSettings",new JSONObject().put("maxTime",ms/1000.0));
                 JSONArray initial=new JSONArray(),allow=new JSONArray();
@@ -56,10 +57,12 @@ final class FrameEngine {
                 for(String player:new String[]{"B","W"})both.put(new JSONObject().put("player",player)
                     .put("moves",allow).put("untilDepth",1000000));
                 query.put("initialStones",initial).put("allowMoves",both);
+                if(early&&ms>=1000)query.put("reportDuringSearchEvery",0.20).put("firstReportDuringSearchAfter",0.35);
                 long start=android.os.SystemClock.elapsedRealtime();
                 writer.write(query.toString());writer.newLine();writer.flush();
                 long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(180);
-                JSONObject response=null;
+                JSONObject response=null,lastUseful=null;
+                SearchStability stability=new SearchStability();boolean terminated=false;
                 while(response==null){
                     long remaining=deadline-System.nanoTime();
                     if(remaining<=0)throw new IllegalStateException("KataGo解析が時間切れです");
@@ -69,7 +72,18 @@ final class FrameEngine {
                     try{o=new JSONObject(line);}catch(JSONException ignored){continue;}
                     if(!id.equals(o.optString("id")))continue;
                     if(o.has("error"))throw new IllegalStateException(o.optString("error"));
-                    if(o.has("moveInfos")&&!o.optBoolean("isDuringSearch"))response=o;
+                    if(o.has("moveInfos")){
+                        if(o.optBoolean("isDuringSearch")){
+                            if(o.optJSONArray("moveInfos").length()>0)lastUseful=o;
+                            if(early&&!terminated&&ms>=1000&&stability.observe(o)){
+                                JSONObject terminate=new JSONObject().put("id","stop-"+id).put("action","terminate").put("terminateId",id);
+                                writer.write(terminate.toString());writer.newLine();writer.flush();
+                                terminated=true;
+                            }
+                        }else{
+                            response=o.optJSONArray("moveInfos").length()==0&&lastUseful!=null?lastUseful:o;
+                        }
+                    }
                 }
                 JSONArray infos=response.getJSONArray("moveInfos");
                 ArrayList<JSONObject> sorted=new ArrayList<>();
@@ -85,7 +99,7 @@ final class FrameEngine {
                 }
                 int visits=response.getJSONObject("rootInfo").optInt("visits",0);
                 String desc=f.wallPoints==0?"外壁なし":(f.wallColor==1?"黒":"白")+"外壁";
-                result=new Result(moves,visits,android.os.SystemClock.elapsedRealtime()-start,desc);
+                result=new Result(moves,visits,android.os.SystemClock.elapsedRealtime()-start,desc+(terminated?" / 早期終了":""));
             }catch(Exception e){stop();error=e.getMessage()==null?e.toString():e.getMessage();Log.e("TsumegoKataGo","analysis failed",e);}
             Result done=result;String err=error;busy=false;
             ui.post(()->{if(!closed)cb.done(done,err);});
@@ -97,13 +111,24 @@ final class FrameEngine {
         stop();
         File root=new File(context.getNoBackupFilesDir(),"katago");
         if(!root.isDirectory()&&!root.mkdirs())throw new IOException("KataGoフォルダを作成できません");
-        File model=new File(root,"model.bin.gz");
-        if(!model.isFile()||!MODEL_SHA.equals(hash(model))){
+        boolean lion=settings.model()==1;
+        String name=lion?"lionffen.bin.gz":"model.bin.gz";
+        String expected=MODEL_SHA;
+        if(lion){
+            try(InputStream in=context.getAssets().open("katago/lionffen.sha256")){
+                ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[128];int len;
+                while((len=in.read(buf))!=-1)out.write(buf,0,len);
+                expected=new String(out.toByteArray(),StandardCharsets.US_ASCII).trim();
+            }
+            if(!expected.matches("[a-f0-9]{64}"))throw new IOException("Lionffen checksum missing");
+        }
+        File model=new File(root,name);
+        if(!model.isFile()||!expected.equals(hash(model))){
             File temp=new File(root,"model.partial");
-            try(InputStream in=context.getAssets().open("katago/model.bin.gz.asset")){
+            try(InputStream in=context.getAssets().open("katago/"+name+".asset")){
                 Files.copy(in,temp.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
-            if(!MODEL_SHA.equals(hash(temp))){temp.delete();throw new IOException("モデルのSHA-256不一致");}
+            if(!expected.equals(hash(temp))){temp.delete();throw new IOException("モデルのSHA-256不一致");}
             Files.move(temp.toPath(),model.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
         File libs=new File(context.getApplicationInfo().nativeLibraryDir);
@@ -114,13 +139,13 @@ final class FrameEngine {
         File cfg=new File(root,"analysis.cfg");
         String config="logToStderr = true\nnumAnalysisThreads = 1\nnumSearchThreadsPerAnalysisThread = "+threads+
             "\nreportAnalysisWinratesAs = SIDETOMOVE\nnnMaxBatchSize = "+(useGpu?Math.max(2,threads/2):1)+
-            "\nnnCacheSizePowerOfTwo = 13\nmaxVisits = 50000\nmaxTime = 3\nwinLossUtilityFactor = 0.5\nstaticScoreUtilityFactor = 0.3\ndynamicScoreUtilityFactor = 0.5\n";
+            "\nnnCacheSizePowerOfTwo = 13\nmaxVisits = 50000\nmaxTime = 3\nwinLossUtilityFactor = 0.15\nstaticScoreUtilityFactor = 0.2\ndynamicScoreUtilityFactor = 0.8\n";
         if(useGpu)config+="openclUseFP16 = auto\n";
         Files.write(cfg.toPath(),config.getBytes(StandardCharsets.UTF_8));
         ProcessBuilder builder=new ProcessBuilder(exe.getAbsolutePath(),"analysis","-config",cfg.getAbsolutePath(),"-model",model.getAbsolutePath());
         builder.directory(root);
         if(useGpu){
-            File home=new File(root,"opencl");home.mkdirs();builder.environment().put("HOME",home.getAbsolutePath());
+            File home=new File(root,lion?"opencl-lionffen":"opencl");home.mkdirs();builder.environment().put("HOME",home.getAbsolutePath());
             builder.environment().put("LD_LIBRARY_PATH","/vendor/lib64:/vendor/lib64/egl:/odm/lib64");
         }
         Process running=builder.start();process=running;
@@ -137,6 +162,30 @@ final class FrameEngine {
                 String l;while((l=r.readLine())!=null)Log.d("TsumegoKataGo",l);
             }catch(IOException ignored){}
         },"tsumego-stderr");stderr.setDaemon(true);stderr.start();
+    }
+    static final class SearchStability {
+        private String previous=""; private int repeats,lastVisits;
+        boolean observe(JSONObject o){
+            JSONArray a=o.optJSONArray("moveInfos");JSONObject root=o.optJSONObject("rootInfo");
+            if(a==null||a.length()<2||root==null)return false;
+            int total=root.optInt("visits",0);
+            if(total<150||total-lastVisits<25)return false;
+            lastVisits=total;
+            JSONObject first=null,second=null;
+            for(int i=0;i<a.length();i++){
+                JSONObject m=a.optJSONObject(i);if(m==null)continue;
+                if(m.optInt("order",-1)==0)first=m;
+                if(m.optInt("order",-1)==1)second=m;
+            }
+            if(first==null||second==null)return false;
+            String move=first.optString("move");
+            double gap=first.optDouble("scoreLead",Double.NaN)-second.optDouble("scoreLead",Double.NaN);
+            boolean strong=!move.isEmpty()&&!move.equalsIgnoreCase("pass")&&first.optInt("visits")>=total*.80
+                &&gap>=2.0&&second.optInt("visits")>=5;
+            if(!strong){previous="";repeats=0;return false;}
+            repeats=move.equals(previous)?repeats+1:1;previous=move;
+            return repeats>=3;
+        }
     }
     private static String hash(File file)throws Exception{
         MessageDigest d=MessageDigest.getInstance("SHA-256");

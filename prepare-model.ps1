@@ -28,3 +28,20 @@ if((Test-Path $gpu) -and (Test-Path $gpuSha)){
 $old=Join-Path $root 'app\src\main\assets\dcnn.js'
 if(Test-Path $old){Remove-Item -Force $old}
 Write-Host 'KataGo and model ready for offline APK.'
+
+# Experimental model, acquired only on the build PC, then bundled.
+$lion=Join-Path $assets 'lionffen.bin.gz.asset'
+$lionSha=Join-Path $assets 'lionffen.sha256'
+if(!(Test-Path $lion) -or !(Test-Path $lionSha)){
+    $tmp="$lion.partial"
+    try{
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://media.katagotraining.org/uploaded/networks/models_extra/lionffen_b24c64_3x3_v3_12300.bin.gz' -OutFile $tmp
+        $stream=[System.IO.File]::OpenRead($tmp)
+        try{if($stream.ReadByte() -ne 31 -or $stream.ReadByte() -ne 139){throw 'Lionffen is not gzip'}}finally{$stream.Dispose()}
+        if((Get-Item $tmp).Length -lt 100000){throw 'Lionffen file is too small'}
+        Move-Item -Force $tmp $lion
+        Set-Content -Encoding ascii $lionSha (Get-FileHash -Algorithm SHA256 $lion).Hash.ToLowerInvariant()
+    }finally{if(Test-Path $tmp){Remove-Item -Force $tmp}}
+}
+if((Get-FileHash -Algorithm SHA256 $lion).Hash.ToLowerInvariant() -ne (Get-Content $lionSha -Raw).Trim()){throw 'Lionffen checksum mismatch'}
+Write-Host 'Lionffen b24c64 bundled.'

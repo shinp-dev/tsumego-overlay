@@ -5,6 +5,10 @@ import android.graphics.Rect;
 final class AppSettings {
     private final SharedPreferences p;
     AppSettings(Context c){p=c.getSharedPreferences("settings",Context.MODE_PRIVATE);}
+    int model(){return p.getInt("network",0)==1?1:0;}
+    boolean compact(){return p.getBoolean("compact_frame",false);}
+    boolean early(){return p.getBoolean("early_stop",true);}
+    void tuning(int model,boolean compact,boolean early){p.edit().putInt("network",model).putBoolean("compact_frame",compact).putBoolean("early_stop",early).apply();}
     int goal(){return Math.max(0,Math.min(2,p.getInt("frame_goal",0)));}
     int threads(){return p.getInt("search_threads",4)==6?6:p.getInt("search_threads",4)==2?2:4;}
     boolean gpu(){return p.getBoolean("prefer_gpu",true);}

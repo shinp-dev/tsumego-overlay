@@ -33,6 +33,9 @@ final class TsumegoFrame {
     }
     // mode 0 = infer attacking color from outside-facing extrema, 1 = attack, 2 = live
     static TsumegoFrame build(int[] original,int n,int turn,int mode){
+        return build(original,n,turn,mode,false);
+    }
+    static TsumegoFrame build(int[] original,int n,int turn,int mode,boolean compact){
         if((n!=9&&n!=13)||original.length!=n*n||(turn!=1&&turn!=2))
             throw new IllegalArgumentException("盤面が不正です");
         int x0=n,x1=-1,y0=n,y1=-1;
@@ -42,19 +45,21 @@ final class TsumegoFrame {
             x0=Math.min(x0,i%n);x1=Math.max(x1,i%n);y0=Math.min(y0,i/n);y1=Math.max(y1,i/n);
         }
         if(x1<0||!hasLiberties(original,n))throw new IllegalArgumentException("盤面の認識を確認してください");
-        // Tie-independent extrema voting: stones facing board centre tend to be the outside wall.
+        // Outside-facing extrema: physical board edges do not provide outside evidence.
         double vote=0;
         for(int i=0;i<original.length;i++)if(original[i]!=0){
             int x=i%n,y=i/n;
-            if(x==x0||x==x1||y==y0||y==y1){
-                double weight=2*n-Math.abs(x-(n-1)/2.0)-Math.abs(y-(n-1)/2.0);
-                vote+=(original[i]==1?1:-1)*weight;
-            }
+            double exposure=0;
+            if(x==x0)exposure+=x0;
+            if(x==x1)exposure+=n-1-x1;
+            if(y==y0)exposure+=y0;
+            if(y==y1)exposure+=n-1-y1;
+            vote+=(original[i]==1?1:-1)*exposure;
         }
-        int color=mode==1?turn:mode==2?3-turn:vote>=0?1:2;
-        // Keep at least two lines around all original stones, and preserve nearby physical edges.
-        x0=x0<=2?0:Math.max(0,x0-2);x1=x1>=n-3?n-1:Math.min(n-1,x1+2);
-        y0=y0<=2?0:Math.max(0,y0-2);y1=y1>=n-3?n-1:Math.min(n-1,y1+2);
+        int color=mode==1?turn:mode==2?3-turn:vote==0?turn:vote>0?1:2;
+        int margin=compact?1:2;
+        x0=x0<=2?0:Math.max(0,x0-margin);x1=x1>=n-3?n-1:Math.min(n-1,x1+margin);
+        y0=y0<=2?0:Math.max(0,y0-margin);y1=y1>=n-3?n-1:Math.min(n-1,y1+margin);
         boolean[] region=new boolean[n*n],seen=new boolean[n*n];
         int[] b=original.clone();
         for(int i=0;i<b.length;i++)region[i]=i%n>=x0&&i%n<=x1&&i/n>=y0&&i/n<=y1;
