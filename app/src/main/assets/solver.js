@@ -75,51 +75,73 @@ function solve(stones,size,turn,budget,count){
     const board=new Board(stones,size);
     if(!board.groups.length)return {moves:[],evaluations,millis:Date.now()-start};
     if(board.groups.some(g=>!g.libs.size))throw Error("呼吸点がない石を認識しました。盤面枠を確認してください");
-    const targets=board.groups.map(g=>({g,weight:targetPriority(board,g)})).sort((a,b)=>b.weight-a.weight);
-    // At most two groups per color; no user selection required.
+    const targets=board.groups.map(g=>({g,weight:targetPriority(board,g)}))
+      .sort((a,b)=>b.weight-a.weight);
+    // Prefer surrounded groups and compare both sides to move. A stable
+    // living wall or already-dead group should not dominate the objective.
     const picked=[];
-    for(const color of [turn,other(turn)])picked.push(...targets.filter(t=>t.g.color===color).slice(0,2));
+    for(const color of [other(turn),turn])picked.push(...targets.filter(t=>t.g.color===color).slice(0,3));
     picked.sort((a,b)=>b.weight-a.weight);
     const active=[];
     for(const t of picked){
       if(active.length&&Date.now()>=deadline)break;
       const pred=predict(board,t.g,turn);evaluations++;
-      active.push({...t,pred});
+      const pass=predict(board,t.g,other(turn));evaluations++;
+      const current=t.g.color===turn?pred.value:1-pred.value;
+      const baseline=t.g.color===turn?pass.value:1-pass.value;
+      const swing=Math.max(0,current-baseline);
+      // Group size matters, but not enough for a giant outer wall to win.
+      const importance=t.weight*Math.sqrt(Math.min(t.g.cells.length,6));
+      const urgency=importance*(.10+swing+(.20*(1-baseline)));
+      active.push({...t,pred,baseline,importance,urgency});
     }
-    const occupied=stones.map((c,i)=>c?i:-1).filter(i=>i>=0);
-    const x=occupied.map(i=>i%size),y=occupied.map(i=>(i/size)|0);
-    const left=Math.max(0,Math.min(...x)-2),right=Math.min(size-1,Math.max(...x)+2);
-    const top=Math.max(0,Math.min(...y)-2),bottom=Math.min(size-1,Math.max(...y)+2);
+    if(!active.length)return {moves:[],evaluations,millis:Date.now()-start};
+    active.sort((a,b)=>b.urgency-a.urgency);
+    const focus=active.slice(0,Math.min(3,active.length));
     const candidates=[];
-    for(let yy=top;yy<=bottom;yy++)for(let xx=left;xx<=right;xx++){
-      const i=yy*size+xx;if(stones[i])continue;
-      // Reject distant empty moves before any NN evaluation.
-      let proximity=false;
-      for(let dy=-2;dy<=2&&!proximity;dy++)for(let dx=-2;dx<=2;dx++)
-        if(Math.abs(dx)+Math.abs(dy)<=2&&board.inBounds(xx+dx,yy+dy)&&stones[(yy+dy)*size+xx+dx]){proximity=true;break;}
-      if(!proximity)continue;
-      let prior=0,tactic=0;
-      for(const t of active){
-        prior+=t.weight*policyAt(t.pred,i,size);
-        if(t.g.libs.has(i)){
-          if(t.g.libs.size===1)tactic+=.6*t.weight;
-          else if(t.g.libs.size===2)tactic+=.1*t.weight;
+    // Generate from the selected groups, not every stone on the board.
+    // Include nearby vital points and liberties of adjoining enemy chains.
+    const relevant=new Set();
+    for(const t of focus){
+      for(const i of t.g.cells){
+        const x=i%size,y=(i/size)|0;
+        for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+          if(Math.abs(dx)+Math.abs(dy)<=2&&board.inBounds(x+dx,y+dy))
+            relevant.add((y+dy)*size+x+dx);
+        for(const j of board.adj[i]){
+          const g=board.byId.get(board.ids[j]);
+          if(g&&g.color!==t.g.color&&g.libs.size<=3)
+            for(const lib of g.libs)relevant.add(lib);
         }
       }
-      if(prior<=0&&tactic<=0)continue;
+    }
+    for(const i of relevant){
+      if(stones[i])continue;
+      let prior=0,tactic=0;
       const next=board.play(i,turn);if(!next)continue;
+      for(const t of focus){
+        prior=Math.max(prior,t.urgency*policyAt(t.pred,i,size));
+        if(t.g.libs.has(i)){
+          if(t.g.libs.size===1)tactic=Math.max(tactic,.4*t.urgency);
+          else if(t.g.libs.size===2)tactic=Math.max(tactic,.08*t.urgency);
+        }
+      }
       candidates.push({i,next,prior:prior+tactic,score:0});
     }
     candidates.sort((a,b)=>b.prior-a.prior||a.i-b.i);
     if(!candidates.length)return {moves:[],evaluations,millis:Date.now()-start};
-    const topMoves=candidates.slice(0,Math.min(8,Math.max(3,count*2+2)));
-    // Evaluate only a bounded shortlist of legal moves, not every empty point.
-    // Compare remaining original groups on the opponent's turn.
+    const shortlist=candidates.slice(0,Math.min(8,Math.max(4,count*2+2)));
+    // Preserve at least one strong policy suggestion per target instead of
+    // allowing a single friendly group to monopolize the shortlist.
+    for(const t of focus){
+      const best=candidates.reduce((a,c)=>!a||policyAt(t.pred,c.i,size)>policyAt(t.pred,a.i,size)?c:a,null);
+      if(best&&!shortlist.includes(best))shortlist.push(best);
+    }
     const refined=[];
-    for(const c of topMoves){
+    for(const c of shortlist){
       if(Date.now()>=deadline)break;
-      let sum=0,weight=0,complete=true;
-      for(const t of active){
+      let bestGain=0,totalGain=0,loss=0,complete=true;
+      for(const t of focus){
         if(Date.now()>=deadline){complete=false;break;}
         const survivor=t.g.cells.find(i=>c.next.stones[i]===t.g.color);
         let safety=0;
@@ -127,13 +149,26 @@ function solve(stones,size,turn,budget,count){
           safety=predict(c.next,c.next.byId.get(c.next.ids[survivor]),other(turn)).value;
           evaluations++;
         }
-        sum+=t.weight*(t.g.color===turn?safety:1-safety);weight+=t.weight;
+        const objective=t.g.color===turn?safety:1-safety;
+        const gain=t.importance*(objective-t.baseline);
+        bestGain=Math.max(bestGain,gain);
+        totalGain+=Math.max(0,gain);
+        if(gain<0)loss+=-gain;
       }
-      if(complete&&weight)c.score=sum/weight+.06*c.prior,refined.push(c);
+      if(complete){
+        // A decisive improvement of one group is more important than a
+        // tiny improvement distributed across unrelated groups.
+        c.score=bestGain+.30*totalGain-.70*loss+.025*c.prior;
+        refined.push(c);
+      }
     }
     refined.sort((a,b)=>b.score-a.score||b.prior-a.prior);
-    const chosen=[...refined,...candidates.filter(c=>!refined.includes(c))].slice(0,Math.max(1,Math.min(3,count)));
-    return {moves:chosen.map(c=>c.i),evaluations,millis:Date.now()-start};
+    // Never fill remaining slots with arbitrary unscored moves.
+    const chosen=refined.length?refined.filter((c,i)=>i===0||c.score>0&&c.score>=refined[0].score*.30)
+      .slice(0,Math.max(1,Math.min(3,count))):candidates.slice(0,1);
+    return {moves:chosen.map(c=>c.i),evaluations,millis:Date.now()-start,
+      targets:focus.map(t=>({index:t.pred.anchor,color:t.g.color,baseline:t.baseline,urgency:t.urgency})),
+      ranked:refined.map(c=>({index:c.i,score:c.score,prior:c.prior}))};
   }catch(e){return {error:String(e.message||e),evaluations,millis:Date.now()-start};}
 }
 root.solveTsumego=solve;
