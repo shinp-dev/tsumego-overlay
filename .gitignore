@@ -1,0 +1,7 @@
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.personal-model/
+app/src/main/assets/dcnn.js
