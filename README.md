@@ -1,22 +1,15 @@
-# Tsumego Overlay
+# 詰碁オーバーレイ
 
-Personal Android app for standalone 9×9 / 13×13 life-and-death problem practice. Do not use during competitive games. The app is separate from Igo Review Overlay and has application ID com.shinpstudio.tsumego.
+9路・13路の個人用詰碁練習アプリ。盤面認識、黒白ボタン、位置プリセットは従来通り。
+旧dcnn-evalとRZS変換試作を廃止し、既存KataGo v1.17.2のJSON analysisモードと独自の局所フレーム生成に変更。
+外壁色は自動・殺し・活きで切替可能。2眼が作れない外部成分は埋めない。元の石を変更せず2線の余白を保ち、盤面外周を維持。黒白の探索範囲を双方制限し、外壁の面積をコミで相殺。
+死活等価性・コウ・正解率・実機速度は未検証。通常対局では使わないこと。
 
-- Manual black/white analysis buttons; automatic target and search-region selection.
-- Original lightweight legal-move adapter and group selection. Uses dcnn-eval value and policy heads to shortlist moves and re-evaluate promising candidates.
-- No network permission; WebView loads only APK assets. No model download on the phone.
-- Estimates, not proven solutions. Ko history is not visible in a screenshot; ko, seki and long ladders may be misjudged. Time budgets are soft.
-- Reuses Shinp Studio's board detection, overlay calibration and position presets.
+## Windows build
 
-## Personal build (Windows PowerShell)
-
-Requires Node.js/npm, Android SDK 36, Java 17 or a compatible AGP 9.2.1 JDK, and the included Gradle 9.4.1 wrapper.
-
-Run:
+Sibling checkout of https://github.com/shinp-dev/igo-review-overlay is required (default: ../igo-review-overlay). Reuse its checksum-verified ARM64 CPU engine, locally built OpenCL binary if available, and standard g170 b6c96 model. No downloads on Android.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File prepare-model.ps1
-    .\gradlew.bat :app:assembleDebug
+    .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 
-The first command obtains the published dcnn-eval@3.0.1 bundle through npm, checks its value/policy API and a legal-candidate smoke test, and copies it into app/src/main/assets/dcnn.js. Subsequent builds reuse the existing local file. Gradle refuses to build if the model is missing. The actual package availability and compatibility must be verified on the build machine.
-
-Upstream: https://github.com/d180cf/dcnn-eval . No explicit redistribution license was found. The upstream JS/weights are not committed to this public repository; keep the resulting APK for personal use. Do not redistribute it without confirming permission.
+The model/engine are bundled into the APK, not duplicated in this Git repository. Upstream source and licenses: https://github.com/shinp-dev/igo-review-overlay . Framing concept reference: https://github.com/kaorahi/lizgoban/blob/master/src/tsumego_frame.js (independent Java implementation).

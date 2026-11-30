@@ -62,7 +62,7 @@ public final class ReviewOverlayService extends Service {
     // Publish a new snapshot after calibration. Null pauses recognition.
     private volatile Rect captureFrame;
     private AppSettings settings;
-    private DcnnEngine analysisEngine;
+    private FrameEngine analysisEngine;
     private Context overlayContext;
     private WindowManager manager;
     private MediaProjection projection;
@@ -77,7 +77,7 @@ public final class ReviewOverlayService extends Service {
     private TextView status;
     private BoardDraw drawing;
     private BoardRecognizer.Position pending,stable,evaluated;
-    private DcnnEngine.Result result;
+    private FrameEngine.Result result;
     private int confirmations,misses;
     private int generation;
     private boolean adjusting,shown;
@@ -106,7 +106,7 @@ public final class ReviewOverlayService extends Service {
 
             startForeground(1,notification());
             startCapture(consent);
-            analysisEngine=new DcnnEngine(overlayContext);
+            analysisEngine=new FrameEngine(overlayContext,settings);
             buildWindows();
             captureFrame=new Rect(frame);
         }catch(Exception error){
@@ -466,15 +466,15 @@ public final class ReviewOverlayService extends Service {
         BoardRecognizer.Position p=new BoardRecognizer.Position(stable.stones.clone(),stable.last,color);
         generation++;final int expected=generation;
         evaluated=null;result=null;drawing.invalidate();
-        message("死活NNで候補を探索中…");
+        message("KataGoで詰碁を探索中…");
         analysisEngine.analyze(p.stones,p.size,p.turn,settings.budgetMs(),settings.candidates(),(computed,error)->{
             if(generation!=expected)return;
             if(error!=null){message("解析エラー: "+error);return;}
             evaluated=p;result=computed;drawing.invalidate();
             String side=p.turn==BoardRecognizer.BLACK?"黒":"白";
             message(computed.moves.isEmpty()?"候補手なし / 判定不能":
-                String.format(Locale.JAPAN,"%s番 候補%d手 / NN %d回 / %dms",side,
-                    computed.moves.size(),computed.evaluations,computed.millis));
+                String.format(Locale.JAPAN,"%s番 %s / %d手 / %d visits / %dms",side,
+                    computed.frame,computed.moves.size(),computed.evaluations,computed.millis));
         });
     }
     private void clearPosition(){
@@ -530,7 +530,7 @@ public final class ReviewOverlayService extends Service {
             float sx=frame.width()/(float)(boardSize-1),sy=frame.height()/(float)(boardSize-1);
             int max=Math.min(settings.candidates(),result.moves.size());
             for(int i=0;i<max;i++){
-                DcnnEngine.Candidate move=result.moves.get(i);
+                FrameEngine.Candidate move=result.moves.get(i);
                 if(move.index<0||move.index>=evaluated.stones.length||evaluated.stones[move.index]!=BoardRecognizer.EMPTY)continue;
                 int row=move.index/evaluated.size,col=move.index%evaluated.size;
                 float cx=frame.left+col*sx,cy=frame.top+row*sy;

@@ -5,6 +5,10 @@ import android.graphics.Rect;
 final class AppSettings {
     private final SharedPreferences p;
     AppSettings(Context c){p=c.getSharedPreferences("settings",Context.MODE_PRIVATE);}
+    int goal(){return Math.max(0,Math.min(2,p.getInt("frame_goal",0)));}
+    int threads(){return p.getInt("search_threads",4)==6?6:p.getInt("search_threads",4)==2?2:4;}
+    boolean gpu(){return p.getBoolean("prefer_gpu",true);}
+    void engine(int goal,int threads,boolean gpu){p.edit().putInt("frame_goal",goal).putInt("search_threads",threads).putBoolean("prefer_gpu",gpu).apply();}
     int boardSize(){return p.getInt("board_size",13)==9?9:13;}
     void setBoardSize(int n){p.edit().putInt("board_size",n==9?9:13).apply();}
     int candidates(){return p.getInt("candidates",3);}

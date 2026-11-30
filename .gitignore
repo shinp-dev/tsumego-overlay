@@ -5,4 +5,7 @@ local.properties
 .idea/
 .personal-model/
 .personal-rzs/
+.personal-engine/
 app/src/main/assets/dcnn.js
+app/src/main/assets/katago/
+app/src/main/jniLibs/
