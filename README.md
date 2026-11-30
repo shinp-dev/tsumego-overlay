@@ -19,3 +19,6 @@ The model/engine are bundled into the APK, not duplicated in this Git repository
 - Compact framing is optional; it preserves initial liberties and nearby board edges but can change escape routes. The default retains two lines.
 - Early termination requires three consecutive reports with the same top move, >=150 root visits, >=80% of visits for the top move and a >=2 point score gap. This is not a proof and can be disabled.
 - Handicap scoring bonus is explicitly disabled for synthetic positions; evaluation emphasizes score difference rather than already-decided win probability.
+
+## Performance
+KataGo starts when the overlay opens. The JSON analysis NN buffer is explicitly sized to the actual board (9 or 13), with exact dimensions required, rather than the engine default maximum. Only the first PV move is returned. Completed identical analyses with at least 150 visits are cached in memory for the current overlay, keyed by all relevant settings; short/early-terminated or empty results are not cached. Search budgets and existing early-stop thresholds are unchanged. Device speed and GPU retuning for exact dimensions require measurement.

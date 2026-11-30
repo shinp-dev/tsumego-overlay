@@ -107,6 +107,7 @@ public final class ReviewOverlayService extends Service {
             startForeground(1,notification());
             startCapture(consent);
             analysisEngine=new FrameEngine(overlayContext,settings);
+            analysisEngine.warmup(settings.boardSize());
             buildWindows();
             captureFrame=new Rect(frame);
         }catch(Exception error){

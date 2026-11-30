@@ -28,9 +28,21 @@ final class FrameEngine {
     private volatile Process process;
     private BufferedWriter writer;
     private BlockingQueue<String> lines;
-    private int seq;
+    private int seq, startedSize, startedThreads, startedModel;
+    private boolean startedGpu;
+    // Worker-thread only. Reuse identical completed queries within this overlay.
+    private final Map<String,Result> cache=new LinkedHashMap<String,Result>(32,.75f,true){
+        @Override protected boolean removeEldestEntry(Map.Entry<String,Result> e){return size()>64;}
+    };
     private static final String MODEL_SHA="f57fddf4672364d385d6ab177364ab819810d1123e229cb2649c4f337a2160b1";
     FrameEngine(Context c,AppSettings s){context=c.getApplicationContext();settings=s;}
+    void warmup(int n){
+        if(closed)return;
+        worker.execute(()->{
+            try{start(n,settings.threads());}
+            catch(Exception e){stop();if(!closed)Log.w("TsumegoKataGo","Warmup failed; retry on analysis",e);}
+        });
+    }
     void analyze(int[] b,int n,int turn,int ms,int count,Callback cb){
         if(closed||busy){cb.done(null,closed?"エンジン終了済み":"前の解析が終了してから押してください");return;}
         busy=true;
@@ -39,13 +51,21 @@ final class FrameEngine {
         worker.execute(()->{
             Result result=null;String error=null;
             try{
+                long requestedAt=android.os.SystemClock.elapsedRealtime();
+                String key=n+":"+turn+":"+mode+":"+compact+":"+early+":"+ms+":"+count+":"+threads+":"+settings.model()+":"+settings.gpu()+":"+Arrays.toString(b);
+                Result cached=cache.get(key);
+                if(cached!=null){
+                    Result hit=new Result(cached.moves,cached.evaluations,0,cached.frame+" / キャッシュ");
+                    ui.post(()->{busy=false;if(!closed)cb.done(hit,null);});
+                    return;
+                }
                 TsumegoFrame f=TsumegoFrame.build(b,n,turn,mode,compact);
-                start(threads);
+                start(n,threads);
                 String id="frame-"+(++seq);
                 JSONObject query=new JSONObject().put("id",id).put("boardXSize",n).put("boardYSize",n)
                     .put("rules","chinese").put("whiteHandicapBonus","0").put("komi",f.komi).put("initialPlayer",turn==1?"B":"W")
                     .put("moves",new JSONArray()).put("analyzeTurns",new JSONArray().put(0))
-                    .put("maxVisits",50000).put("overrideSettings",new JSONObject().put("maxTime",ms/1000.0));
+                    .put("maxVisits",50000).put("analysisPVLen",1).put("overrideSettings",new JSONObject().put("maxTime",ms/1000.0));
                 JSONArray initial=new JSONArray(),allow=new JSONArray();
                 for(int i=0;i<f.stones.length;i++){
                     String v=TsumegoFrame.vertex(i,n);
@@ -100,14 +120,19 @@ final class FrameEngine {
                 int visits=response.getJSONObject("rootInfo").optInt("visits",0);
                 String desc=f.wallPoints==0?"外壁なし":(f.wallColor==1?"黒":"白")+"外壁";
                 result=new Result(moves,visits,android.os.SystemClock.elapsedRealtime()-start,desc+(terminated?" / 早期終了":""));
+                // Avoid caching tiny or empty searches; repeated deliberate searches
+                // can still improve a low-visit answer.
+                if(visits>=150&&!moves.isEmpty()&&!terminated&&result.millis>=ms*.85)
+                    cache.put(key,result);
+                Log.i("TsumegoKataGo","size="+n+" visits="+visits+" searchMs="+result.millis+" totalMs="+(android.os.SystemClock.elapsedRealtime()-requestedAt));
             }catch(Exception e){stop();error=e.getMessage()==null?e.toString():e.getMessage();Log.e("TsumegoKataGo","analysis failed",e);}
             Result done=result;String err=error;busy=false;
             ui.post(()->{if(!closed)cb.done(done,err);});
         });
     }
-    private void start(int threads)throws Exception{
+    private void start(int n,int threads)throws Exception{
         if(closed)throw new InterruptedException();
-        if(process!=null&&process.isAlive())return;
+        if(process!=null&&process.isAlive()&&startedSize==n&&startedThreads==threads&&startedModel==settings.model()&&startedGpu==settings.gpu())return;
         stop();
         File root=new File(context.getNoBackupFilesDir(),"katago");
         if(!root.isDirectory()&&!root.mkdirs())throw new IOException("KataGoフォルダを作成できません");
@@ -138,7 +163,7 @@ final class FrameEngine {
         if(!exe.isFile())throw new IOException("KataGo本体がAPKにありません");
         File cfg=new File(root,"analysis.cfg");
         String config="logToStderr = true\nnumAnalysisThreads = 1\nnumSearchThreadsPerAnalysisThread = "+threads+
-            "\nreportAnalysisWinratesAs = SIDETOMOVE\nnnMaxBatchSize = "+(useGpu?Math.max(2,threads/2):1)+
+            "\nmaxBoardSizeForNNBuffer = "+n+"\nrequireMaxBoardSize = true\nanalysisPVLen = 1\nreportAnalysisWinratesAs = SIDETOMOVE\nnnMaxBatchSize = "+(useGpu?Math.max(2,threads/2):1)+
             "\nnnCacheSizePowerOfTwo = 13\nmaxVisits = 50000\nmaxTime = 3\nwinLossUtilityFactor = 0.15\nstaticScoreUtilityFactor = 0.2\ndynamicScoreUtilityFactor = 0.8\n";
         if(useGpu)config+="openclUseFP16 = auto\n";
         Files.write(cfg.toPath(),config.getBytes(StandardCharsets.UTF_8));
@@ -149,6 +174,7 @@ final class FrameEngine {
             builder.environment().put("LD_LIBRARY_PATH","/vendor/lib64:/vendor/lib64/egl:/odm/lib64");
         }
         Process running=builder.start();process=running;
+        startedSize=n;startedThreads=threads;startedModel=settings.model();startedGpu=settings.gpu();
         if(closed){running.destroyForcibly();throw new InterruptedException();}
         writer=new BufferedWriter(new OutputStreamWriter(running.getOutputStream(),StandardCharsets.UTF_8));
         BlockingQueue<String> queue=new LinkedBlockingQueue<>();lines=queue;
