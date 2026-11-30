@@ -59,7 +59,7 @@ final class DcnnEngine {
                     if(index>=0&&index<board.length&&board[index]==0)moves.add(new Candidate(index));
                 }
                 cb.done(new Result(moves,obj.getInt("evaluations"),obj.getLong("millis")),null);
-            }catch(Exception e){cb.done(null,e.getMessage());}
+            }catch(Exception e){cb.done(null,e.getMessage()==null?"NN結果の読み取り失敗":e.getMessage());}
         });
     }
     void close(){closed=true;view.stopLoading();view.destroy();}

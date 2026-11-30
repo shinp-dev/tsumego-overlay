@@ -10,12 +10,12 @@ Personal Android app for standalone 9×9 / 13×13 life-and-death problem practic
 
 ## Personal build (Windows PowerShell)
 
-Requires Node.js/npm, Android SDK 36, Java 17 or a compatible AGP 9.2.1 JDK, and Gradle 9.4.1 (the existing Igo Review Overlay wrapper is usable).
+Requires Node.js/npm, Android SDK 36, Java 17 or a compatible AGP 9.2.1 JDK, and the included Gradle 9.4.1 wrapper.
 
 Run:
 
     powershell -NoProfile -ExecutionPolicy Bypass -File prepare-model.ps1
-    & D:\igo-review-overlay\gradlew.bat -p . :app:assembleDebug
+    .\gradlew.bat :app:assembleDebug
 
 The first command obtains the published dcnn-eval@3.0.1 bundle through npm, checks its value/policy API and a legal-candidate smoke test, and copies it into app/src/main/assets/dcnn.js. Subsequent builds reuse the existing local file. Gradle refuses to build if the model is missing. The actual package availability and compatibility must be verified on the build machine.
 
