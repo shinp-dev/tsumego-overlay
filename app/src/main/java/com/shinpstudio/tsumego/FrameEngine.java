@@ -116,7 +116,7 @@ final class FrameEngine {
             "\nreportAnalysisWinratesAs = SIDETOMOVE\nnnMaxBatchSize = "+(useGpu?Math.max(2,threads/2):1)+
             "\nnnCacheSizePowerOfTwo = 13\nmaxVisits = 50000\nmaxTime = 3\nwinLossUtilityFactor = 0.5\nstaticScoreUtilityFactor = 0.3\ndynamicScoreUtilityFactor = 0.5\n";
         if(useGpu)config+="openclUseFP16 = auto\n";
-        Files.writeString(cfg.toPath(),config,StandardCharsets.UTF_8);
+        Files.write(cfg.toPath(),config.getBytes(StandardCharsets.UTF_8));
         ProcessBuilder builder=new ProcessBuilder(exe.getAbsolutePath(),"analysis","-config",cfg.getAbsolutePath(),"-model",model.getAbsolutePath());
         builder.directory(root);
         if(useGpu){
